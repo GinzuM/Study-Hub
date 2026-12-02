@@ -209,5 +209,28 @@ window.STUDY_CATALOG = [
       { label: 'GAZZANIGA, M. S.; HEATHERTON, T.; HALPERN, D. Ciência Psicológica. 5. ed. Porto Alegre: Artmed, 2018.', url: null },
       { label: 'LENT, R. Cem Bilhões de Neurônios? Conceitos Fundamentais de Neurociência. 2. ed. São Paulo: Atheneu, 2010.', url: null }
     ]
+  },
+  {
+    id: 'conhecimentos_gerais',
+    title: 'Conhecimentos Gerais e Atualidades',
+    category: 'Atualidades',
+    icon: 'book',
+    summary: 'Avanços na Inteligência Artificial, correções no mapa-múndi na ONU, restrições às bets no Brasil, El Niño extremo no Sul, Revolta da Chibata na Justiça e protestos na Europa.',
+    modulesCount: 6,
+    dtPath: 'cursos/conhecimentos_gerais/dt_conhecimentos_gerais.js',
+    qPath: 'cursos/conhecimentos_gerais/q_conhecimentos_gerais.js',
+    mindmapLinks: [
+      'Das transformações tecnológicas da IA, o olhar global volta-se às disputas cartográficas e geopolíticas na ONU.',
+      'Do cenário internacional, o foco recai sobre a regulação econômica e de saúde pública das apostas online no Brasil.',
+      'Além dos desafios regulatórios, o país enfrentou eventos climáticos extremos agravados pelo El Niño no Sul.',
+      'No plano institucional e histórico brasileiro, a memória da Revolta da Chibata retorna ao debate judicial.',
+      'Por fim, tensões econômicas semelhantes manifestam-se nos protestos europeus contra o aumento do custo de vida.'
+    ],
+    references: [
+      { label: 'UNIÃO EUROPEIA. Regulamento de Inteligência Artificial (AI Act).', url: null },
+      { label: 'ONU / UN-GGIM. Comitê de Especialistas em Gestão Global de Informações Geoespaciais.', url: null },
+      { label: 'BRASIL. Lei nº 14.790/2023 (Regulamentação das apostas de quota fixa).', url: 'https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/lei/l14790.htm' },
+      { label: 'BRASIL. Lei nº 11.756/2008 (Anistia post mortem a João Cândido e participantes da Revolta da Chibata).', url: 'https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2008/lei/l11756.htm' }
+    ]
   }
 ];
