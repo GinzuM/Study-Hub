@@ -1,5 +1,5 @@
 // =========================================================================
-// js/auth.js — Autenticação Estrita + Sessão Única (1 Dispositivo por Vez)
+// js/auth.js — Autenticação Estrita + Sessão Única + Recuperação de Senha
 // =========================================================================
 
 const SUPABASE_URL = 'https://sqhymzvkfqudmridwmop.supabase.co';
@@ -7,11 +7,17 @@ const SUPABASE_ANON_KEY = 'sb_publishable_flOOhNjr0YJ8es0EtyLG5w_csXqh0n_';
 
 const THEME_STORAGE_KEY = 'studylab_clean_theme';
 const SESSION_TOKEN_KEY = 'studylab_clean_session_token';
+const SESSION_NOTICE_KEY = 'studylab_clean_session_notice';
+
+const MSG_DISCONNECTED = 'Essa sessão foi iniciada em outro dispositivo.';
+const MSG_PREV_CLOSED = 'A sessão anterior foi encerrada.';
 
 let supabaseClient = null;
 let sessionRealtimeChannel = null;
 let sessionHeartbeatTimer = null;
 let isKickingOut = false;
+let isLoggingIn = false;
+let isRecoveryModeActive = false;
 
 const isRealSupabaseConfigured =
   SUPABASE_URL.startsWith('https://') &&
@@ -36,7 +42,7 @@ try {
 }
 
 // =========================================================================
-// TEMA (COMPARTILHADO ENTRE LOGIN.HTML E INDEX.HTML)
+// TEMA
 // =========================================================================
 window.applyStudyTheme = function(theme) {
   const validTheme = theme === 'light' ? 'light' : 'dark';
@@ -65,11 +71,17 @@ function initSavedTheme() {
 }
 
 // =========================================================================
-// NAVEGAÇÃO E FEEDBACK
+// NAVEGAÇÃO, VIEWS DE LOGIN E FEEDBACK
 // =========================================================================
 function isCurrentlyOnLoginPage() {
   const cleanPath = window.location.pathname.toLowerCase();
   return cleanPath.includes('/login') || cleanPath.includes('\\login') || !!document.getElementById('form-login');
+}
+
+function isRecoveryUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const hash = (window.location.hash || '').toLowerCase();
+  return isRecoveryModeActive || params.get('mode') === 'reset' || hash.includes('type=recovery');
 }
 
 function getAppUrl(pathFromRoot) {
@@ -92,15 +104,91 @@ function redirectToLogin(reason) {
   }
 }
 
-function showFeedback(msg, isError = true) {
+function showFeedback(msg, tone = 'error') {
   const box = document.getElementById('auth-feedback');
   if (!box) return;
   box.textContent = msg;
   box.classList.remove('hidden');
-  box.style.background = isError ? 'var(--danger-soft)' : 'var(--accent-soft)';
-  box.style.color = isError ? 'var(--danger)' : 'var(--accent)';
-  box.style.borderColor = isError ? 'var(--danger)' : 'var(--accent-border)';
+
+  if (tone === true || tone === 'error') {
+    box.style.background = 'var(--danger-soft)';
+    box.style.color = 'var(--danger)';
+    box.style.borderColor = 'var(--danger)';
+  } else if (tone === 'warn') {
+    box.style.background = 'var(--warn-soft)';
+    box.style.color = 'var(--warn)';
+    box.style.borderColor = 'var(--warn)';
+  } else {
+    box.style.background = 'var(--accent-soft)';
+    box.style.color = 'var(--accent)';
+    box.style.borderColor = 'var(--accent-border)';
+  }
 }
+
+function hideFeedback() {
+  const box = document.getElementById('auth-feedback');
+  if (box) box.classList.add('hidden');
+}
+
+function showSessionNoticeBanner(message) {
+  if (!message || document.getElementById('session-notice-toast')) return;
+
+  const toast = document.createElement('div');
+  toast.id = 'session-notice-toast';
+  toast.setAttribute('role', 'status');
+  toast.style.position = 'fixed';
+  toast.style.top = '76px';
+  toast.style.right = '16px';
+  toast.style.zIndex = '60';
+  toast.style.maxWidth = '360px';
+  toast.style.padding = '12px 14px';
+  toast.style.borderRadius = '14px';
+  toast.style.background = 'var(--bg-elevated)';
+  toast.style.border = '1px solid var(--warn)';
+  toast.style.color = 'var(--text-primary)';
+  toast.style.boxShadow = 'var(--shadow-soft)';
+  toast.style.backdropFilter = 'blur(12px)';
+  toast.style.display = 'flex';
+  toast.style.alignItems = 'center';
+  toast.style.justifyContent = 'space-between';
+  toast.style.gap = '12px';
+  toast.style.fontSize = '12px';
+  toast.style.fontWeight = '600';
+
+  const textSpan = document.createElement('span');
+  textSpan.textContent = message;
+  textSpan.style.color = 'var(--warn)';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.textContent = 'Fechar';
+  closeBtn.style.fontSize = '11px';
+  closeBtn.style.fontWeight = '600';
+  closeBtn.style.color = 'var(--text-secondary)';
+  closeBtn.style.cursor = 'pointer';
+  closeBtn.style.flexShrink = '0';
+  closeBtn.addEventListener('click', () => toast.remove());
+
+  toast.appendChild(textSpan);
+  toast.appendChild(closeBtn);
+  document.body.appendChild(toast);
+
+  setTimeout(() => {
+    if (toast.parentNode) toast.remove();
+  }, 7000);
+}
+
+window.showAuthView = function(view) {
+  const formLogin = document.getElementById('form-login');
+  const formForgot = document.getElementById('form-forgot');
+  const formReset = document.getElementById('form-reset-password');
+  if (!formLogin) return;
+
+  hideFeedback();
+  formLogin.classList.toggle('hidden', view !== 'login');
+  if (formForgot) formForgot.classList.toggle('hidden', view !== 'forgot');
+  if (formReset) formReset.classList.toggle('hidden', view !== 'reset');
+};
 
 // =========================================================================
 // CONTROLE DE SESSÃO ÚNICA (1 DISPOSITIVO POR CONTA)
@@ -136,6 +224,22 @@ function cleanupSessionWatchers() {
 }
 
 async function registerSingleSession(userId) {
+  const previousLocalToken = getLocalSessionToken();
+
+  // Verifica se já existia outra sessão ativa antes de sobrescrever
+  let replacedPrevious = false;
+  try {
+    const { data: existing } = await supabaseClient
+      .from('user_sessions')
+      .select('session_token')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (existing && existing.session_token && existing.session_token !== previousLocalToken) {
+      replacedPrevious = true;
+    }
+  } catch (e) {}
+
   const token = generateSessionToken();
   setLocalSessionToken(token);
 
@@ -151,10 +255,11 @@ async function registerSingleSession(userId) {
     throw error;
   }
 
-  // Revoga refresh tokens de outros dispositivos imediatamente
   try {
     await supabaseClient.auth.signOut({ scope: 'others' });
   } catch (e) {}
+
+  return { replacedPrevious };
 }
 
 async function isCurrentDeviceSessionValid(userId) {
@@ -167,7 +272,7 @@ async function isCurrentDeviceSessionValid(userId) {
     .eq('user_id', userId)
     .maybeSingle();
 
-  if (error || !data) return false;
+  if (error || !data || !data.session_token) return false;
   return data.session_token === localToken;
 }
 
@@ -185,8 +290,9 @@ async function kickOutSession(reason = 'session_replaced') {
 
   if (isCurrentlyOnLoginPage()) {
     isKickingOut = false;
+    window.showAuthView('login');
     if (reason === 'session_replaced') {
-      showFeedback('Sua conta foi conectada em outro dispositivo. Esta sessão foi encerrada.', true);
+      showFeedback(MSG_DISCONNECTED, 'error');
     }
   } else {
     redirectToLogin(reason);
@@ -196,7 +302,6 @@ async function kickOutSession(reason = 'session_replaced') {
 function startSingleSessionWatcher(userId) {
   cleanupSessionWatchers();
 
-  // 1) Derrubada instantânea via Supabase Realtime
   sessionRealtimeChannel = supabaseClient
     .channel(`single-session-${userId}`)
     .on(
@@ -213,15 +318,14 @@ function startSingleSessionWatcher(userId) {
           kickOutSession('session_replaced');
           return;
         }
-        const remoteToken = payload.new && payload.new.session_token;
-        if (remoteToken && remoteToken !== localToken) {
+        const remoteToken = payload.new ? payload.new.session_token : '';
+        if (remoteToken !== localToken) {
           kickOutSession('session_replaced');
         }
       }
     )
     .subscribe();
 
-  // 2) Revalidação ao retornar para a aba
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState === 'visible' && window.currentSessionUser) {
       const valid = await isCurrentDeviceSessionValid(userId);
@@ -229,7 +333,6 @@ function startSingleSessionWatcher(userId) {
     }
   });
 
-  // 3) Fallback periódico caso o WebSocket caia em redes restritas
   sessionHeartbeatTimer = setInterval(async () => {
     if (!window.currentSessionUser) return;
     const valid = await isCurrentDeviceSessionValid(userId);
@@ -238,7 +341,7 @@ function startSingleSessionWatcher(userId) {
 }
 
 // =========================================================================
-// LOGIN (APENAS CONTAS PRÉ-CRIADAS NO SUPABASE)
+// HANDLERS: LOGIN, ESQUECI A SENHA E REDEFINIÇÃO
 // =========================================================================
 window.handleLoginSubmit = async function(e) {
   if (e) e.preventDefault();
@@ -247,15 +350,16 @@ window.handleLoginSubmit = async function(e) {
   const btn = document.getElementById('btn-submit-login');
 
   if (!email || !password) {
-    showFeedback('Informe seu e-mail e sua senha.', true);
+    showFeedback('Informe seu e-mail e sua senha.', 'error');
     return false;
   }
 
   if (!supabaseClient || !isRealSupabaseConfigured) {
-    showFeedback('Autenticação não configurada em js/auth.js.', true);
+    showFeedback('Autenticação não configurada em js/auth.js.', 'error');
     return false;
   }
 
+  isLoggingIn = true;
   const originalText = btn ? btn.textContent : 'Entrar';
   if (btn) {
     btn.disabled = true;
@@ -265,7 +369,8 @@ window.handleLoginSubmit = async function(e) {
   try {
     const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
     if (error || !data?.session || !data?.user) {
-      showFeedback('Não foi possível entrar: ' + (error?.message || 'Credenciais inválidas.'), true);
+      isLoggingIn = false;
+      showFeedback('Não foi possível entrar: ' + (error?.message || 'Credenciais inválidas.'), 'error');
       if (btn) {
         btn.disabled = false;
         btn.textContent = originalText;
@@ -273,12 +378,118 @@ window.handleLoginSubmit = async function(e) {
       return false;
     }
 
-    await registerSingleSession(data.user.id);
-    showFeedback('Acesso liberado. Redirecionando...', false);
-    setTimeout(() => redirectToMainApp(), 150);
+    const { replacedPrevious } = await registerSingleSession(data.user.id);
+
+    if (replacedPrevious) {
+      try { sessionStorage.setItem(SESSION_NOTICE_KEY, MSG_PREV_CLOSED); } catch (e2) {}
+      showFeedback(`${MSG_PREV_CLOSED} Redirecionando...`, 'warn');
+      setTimeout(() => redirectToMainApp(), 700);
+    } else {
+      showFeedback('Acesso liberado. Redirecionando...', 'success');
+      setTimeout(() => redirectToMainApp(), 150);
+    }
   } catch (err) {
+    isLoggingIn = false;
     try { await supabaseClient.auth.signOut({ scope: 'local' }); } catch (e2) {}
-    showFeedback('Erro ao registrar sessão única. Verifique sua conexão e tente novamente.', true);
+    showFeedback('Erro ao registrar sessão única. Verifique sua conexão e tente novamente.', 'error');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
+  }
+
+  return false;
+};
+
+window.handleForgotPasswordSubmit = async function(e) {
+  if (e) e.preventDefault();
+  const email = (document.getElementById('forgot-email')?.value || '').trim().toLowerCase();
+  const btn = document.getElementById('btn-submit-forgot');
+
+  if (!email) {
+    showFeedback('Informe o e-mail da sua conta.', 'error');
+    return false;
+  }
+
+  if (!supabaseClient || !isRealSupabaseConfigured) {
+    showFeedback('Autenticação não configurada em js/auth.js.', 'error');
+    return false;
+  }
+
+  const originalText = btn ? btn.textContent : 'Enviar link de redefinição';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Enviando...';
+  }
+
+  try {
+    const redirectTo = getAppUrl('/pages/login.html') + '?mode=reset';
+    const { error } = await supabaseClient.auth.resetPasswordForEmail(email, { redirectTo });
+
+    if (error && (error.status === 429 || /rate limit/i.test(error.message || ''))) {
+      showFeedback('Limite temporário de envios atingido. Aguarde alguns minutos e tente novamente.', 'error');
+    } else {
+      showFeedback('Se o e-mail estiver cadastrado, enviaremos um link de redefinição em instantes. Verifique também a caixa de spam.', 'success');
+    }
+  } catch (err) {
+    showFeedback('Erro de conexão ao solicitar redefinição.', 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
+  }
+
+  return false;
+};
+
+window.handleResetPasswordSubmit = async function(e) {
+  if (e) e.preventDefault();
+  const newPassword = document.getElementById('reset-password')?.value || '';
+  const confirmPassword = document.getElementById('reset-password-confirm')?.value || '';
+  const btn = document.getElementById('btn-submit-reset');
+
+  if (newPassword.length < 8) {
+    showFeedback('A nova senha deve ter no mínimo 8 caracteres.', 'error');
+    return false;
+  }
+
+  if (newPassword !== confirmPassword) {
+    showFeedback('As senhas digitadas não coincidem.', 'error');
+    return false;
+  }
+
+  if (!supabaseClient || !isRealSupabaseConfigured) {
+    showFeedback('Autenticação não configurada em js/auth.js.', 'error');
+    return false;
+  }
+
+  const originalText = btn ? btn.textContent : 'Salvar nova senha';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Atualizando senha...';
+  }
+
+  try {
+    const { data, error } = await supabaseClient.auth.updateUser({ password: newPassword });
+    if (error || !data?.user) {
+      showFeedback('Não foi possível redefinir a senha. O link pode ter expirado; solicite um novo.', 'error');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }
+      return false;
+    }
+
+    isRecoveryModeActive = false;
+    const { replacedPrevious } = await registerSingleSession(data.user.id);
+    if (replacedPrevious) {
+      try { sessionStorage.setItem(SESSION_NOTICE_KEY, MSG_PREV_CLOSED); } catch (e2) {}
+    }
+    showFeedback('Senha atualizada com sucesso. Redirecionando...', 'success');
+    setTimeout(() => redirectToMainApp(), 300);
+  } catch (err) {
+    showFeedback('Erro ao salvar a nova senha. Tente solicitar um novo link.', 'error');
     if (btn) {
       btn.disabled = false;
       btn.textContent = originalText;
@@ -298,15 +509,25 @@ async function checkSessionGuard() {
     if (!onLogin) {
       redirectToLogin();
     } else {
-      showFeedback('Configure SUPABASE_URL e SUPABASE_ANON_KEY em js/auth.js.', true);
+      showFeedback('Configure SUPABASE_URL e SUPABASE_ANON_KEY em js/auth.js.', 'error');
     }
     return;
   }
 
   if (onLogin) {
     const params = new URLSearchParams(window.location.search);
+    if (isRecoveryUrl()) {
+      isRecoveryModeActive = true;
+      window.showAuthView('reset');
+      const { data: { session } } = await supabaseClient.auth.getSession();
+      if (!session) {
+        showFeedback('Link de redefinição inválido ou expirado. Solicite um novo link.', 'error');
+      }
+      return;
+    }
+
     if (params.get('reason') === 'session_replaced') {
-      showFeedback('Sua conta foi conectada em outro dispositivo. Esta sessão foi encerrada.', true);
+      showFeedback(MSG_DISCONNECTED, 'error');
     }
   }
 
@@ -327,6 +548,12 @@ async function checkSessionGuard() {
 
   const deviceValid = await isCurrentDeviceSessionValid(activeUser.id);
   if (!deviceValid) {
+    if (onLogin) {
+      // Sessão antiga em cache na tela de login: limpa silenciosamente para permitir novo login
+      clearLocalSessionToken();
+      try { await supabaseClient.auth.signOut({ scope: 'local' }); } catch (e) {}
+      return;
+    }
     await kickOutSession('session_replaced');
     return;
   }
@@ -346,31 +573,64 @@ async function checkSessionGuard() {
   if (typeof window.onAuthReady === 'function') {
     window.onAuthReady(activeUser);
   }
+
+  try {
+    const pendingNotice = sessionStorage.getItem(SESSION_NOTICE_KEY);
+    if (pendingNotice) {
+      sessionStorage.removeItem(SESSION_NOTICE_KEY);
+      showSessionNoticeBanner(pendingNotice);
+    }
+  } catch (e) {}
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   initSavedTheme();
-  checkSessionGuard();
 
   if (supabaseClient) {
     supabaseClient.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        isRecoveryModeActive = true;
+        if (isCurrentlyOnLoginPage()) {
+          window.showAuthView('reset');
+          showFeedback('Link validado. Defina sua nova senha abaixo.', 'success');
+        } else {
+          window.location.replace(getAppUrl('/pages/login.html') + '?mode=reset');
+        }
+        return;
+      }
+
       if (event === 'SIGNED_OUT') {
         cleanupSessionWatchers();
         clearLocalSessionToken();
         window.currentSessionUser = null;
-        if (!isKickingOut) redirectToLogin();
+        if (!isKickingOut && !isLoggingIn && !isRecoveryModeActive) {
+          redirectToLogin();
+        }
       }
     });
   }
+
+  checkSessionGuard();
 
   document.querySelectorAll('#btn-logout, .btn-logout').forEach(btn => {
     btn.addEventListener('click', async () => {
       isKickingOut = true;
       cleanupSessionWatchers();
-      clearLocalSessionToken();
+      const uid = window.currentSessionUser?.id;
+
       if (supabaseClient && isRealSupabaseConfigured) {
+        if (uid) {
+          try {
+            await supabaseClient
+              .from('user_sessions')
+              .update({ session_token: '', updated_at: new Date().toISOString() })
+              .eq('user_id', uid);
+          } catch (e) {}
+        }
         try { await supabaseClient.auth.signOut({ scope: 'local' }); } catch (e) {}
       }
+
+      clearLocalSessionToken();
       redirectToLogin();
     });
   });
