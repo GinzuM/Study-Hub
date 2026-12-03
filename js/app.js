@@ -10,6 +10,7 @@
     initialized: false,
     homeSearch: '',
     homeCategory: 'Todas',
+    homeTag: 'Todas',
     currentCourse: null,
     currentModules: [],
     currentQuestions: [],
@@ -104,6 +105,30 @@
   // =========================================================================
   // HOME: CATEGORIAS, BUSCA E GRADE DE CURSOS
   // =========================================================================
+  function renderHomeTags() {
+    const host = document.getElementById('home-tag-filters');
+    if (!host) return;
+
+    const tags = ['Todas', ...new Set((window.STUDY_CATALOG || []).map(c => c.tag).filter(Boolean))];
+    host.innerHTML = tags.map(tag => {
+      const active = appState.homeTag === tag;
+      return `
+        <button type="button" data-home-tag="${escapeHtml(tag)}"
+                class="tab-btn ${active ? 'active' : ''} px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer">
+          ${escapeHtml(tag)}
+        </button>
+      `;
+    }).join('');
+
+    host.querySelectorAll('[data-home-tag]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        appState.homeTag = btn.getAttribute('data-home-tag') || 'Todas';
+        renderHomeTags();
+        renderCoursesGrid();
+      });
+    });
+  }
+
   function renderHomeCategories() {
     const host = document.getElementById('home-category-filters');
     if (!host) return;
@@ -134,10 +159,12 @@
 
     const query = normalizeText(appState.homeSearch.trim());
     const filtered = (window.STUDY_CATALOG || []).filter(course => {
+      const matchesTag = appState.homeTag === 'Todas' || course.tag === appState.homeTag;
+      if (!matchesTag) return false;
       const matchesCat = appState.homeCategory === 'Todas' || course.category === appState.homeCategory;
       if (!matchesCat) return false;
       if (!query) return true;
-      const hay = normalizeText(`${course.title} ${course.category} ${course.summary}`);
+      const hay = normalizeText(`${course.title} ${course.category} ${course.tag || ''} ${course.summary}`);
       return hay.includes(query);
     });
 
@@ -162,9 +189,12 @@
                    style="background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent);">
                 ${iconSvg}
               </div>
-              <span class="text-[11px] font-semibold px-2.5 py-1 rounded-lg surface-subtle text-sec">
-                ${escapeHtml(course.category)}
-              </span>
+              <div class="flex flex-wrap items-center justify-end gap-1.5">
+                ${course.tag ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-md border whitespace-nowrap" style="background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.35); color: var(--warn);">${escapeHtml(course.tag)}</span>` : ''}
+                <span class="text-[11px] font-semibold px-2.5 py-1 rounded-lg surface-subtle text-sec whitespace-nowrap">
+                  ${escapeHtml(course.category)}
+                </span>
+              </div>
             </div>
             <div>
               <h2 class="text-base font-bold text-main leading-snug">${escapeHtml(course.title)}</h2>
@@ -275,6 +305,15 @@
     }
     const catLabel = document.getElementById('course-category-label');
     if (catLabel) catLabel.textContent = course.category;
+    const tagBadge = document.getElementById('course-tag-badge');
+    if (tagBadge) {
+      if (course.tag) {
+        tagBadge.textContent = course.tag;
+        tagBadge.classList.remove('hidden');
+      } else {
+        tagBadge.classList.add('hidden');
+      }
+    }
     const titleEl = document.getElementById('course-title');
     if (titleEl) titleEl.textContent = course.title;
     const summaryEl = document.getElementById('course-summary');
@@ -753,6 +792,7 @@
     appState.initialized = true;
 
     renderExamBadge();
+    renderHomeTags();
     renderHomeCategories();
     renderCoursesGrid();
     bindGlobalEvents();

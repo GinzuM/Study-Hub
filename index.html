@@ -100,6 +100,12 @@
           </div>
         </div>
 
+        <!-- Filtro por Coleção / Prova (Tags) -->
+        <div class="flex items-center gap-2 overflow-x-auto pb-1">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-mut shrink-0">Coleção:</span>
+          <div id="home-tag-filters" class="flex items-center gap-1.5"></div>
+        </div>
+
         <!-- Barra de Busca e Filtro por Categoria -->
         <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
           <div class="relative w-full sm:max-w-sm">
@@ -127,7 +133,10 @@
             <div class="flex items-start gap-3.5 min-w-0">
               <div id="course-icon-box" class="w-11 h-11 rounded-xl flex items-center justify-center shrink-0" style="background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent);"></div>
               <div class="min-w-0">
-                <span id="course-category-label" class="text-[11px] font-semibold uppercase tracking-wider" style="color: var(--accent);"></span>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span id="course-category-label" class="text-[11px] font-semibold uppercase tracking-wider" style="color: var(--accent);"></span>
+                  <span id="course-tag-badge" class="hidden text-[10px] font-semibold px-2 py-0.5 rounded-md border" style="background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.35); color: var(--warn);"></span>
+                </div>
                 <h2 id="course-title" class="text-xl sm:text-2xl font-bold text-main leading-snug mt-0.5"></h2>
                 <p id="course-summary" class="text-xs sm:text-sm text-sec mt-1"></p>
               </div>
